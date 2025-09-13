@@ -291,3 +291,334 @@ Rayfield:Notify({
 	Content = "🎉 Script Loaded (Kill Counter + Unlimited Punch + Rock Punch Ready)!",
 	Duration = 5
 })
+-- // Services
+local Players = game:GetService("Players")
+local HttpService = game:GetService("HttpService")
+local TeleportService = game:GetService("TeleportService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local LocalPlayer = Players.LocalPlayer
+local PlaceID = 3623096087
+
+-- // Online Whitelist URL (Replace this with your own RAW Pastebin or GitHub link)
+local WHITELIST_URL = "https://pastebin.com/raw/YourPastebinID"
+-- Example GitHub: "https://raw.githubusercontent.com/YourUser/Repo/main/whitelist.json"
+
+-- // Fetch Whitelist Online
+local Whitelisted = {}
+local function fetchWhitelist()
+	local success, result = pcall(function()
+		return game:HttpGet(WHITELIST_URL)
+	end)
+	if success and result then
+		local ok, decoded = pcall(function()
+			return HttpService:JSONDecode(result)
+		end)
+		if ok and type(decoded) == "table" then
+			Whitelisted = decoded
+		end
+	end
+end
+
+fetchWhitelist()
+
+-- // Check if player is whitelisted
+local function isWhitelisted(name)
+	for _, user in ipairs(Whitelisted) do
+		if user:lower() == name:lower() then
+			return true
+		end
+	end
+	return false
+end
+
+-- // Kick non-whitelisted users
+if not isWhitelisted(LocalPlayer.Name) then
+	LocalPlayer:Kick("❌ You are not whitelisted to use this script.")
+	return
+end
+
+-- // Load Rayfield UI
+local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
+
+-- Kill Counter State
+local killCount = 0
+
+-- // Create Main Window
+local Window = Rayfield:CreateWindow({
+	Name = "Magic Killer | Kills: 0",
+	LoadingTitle = "Magic Killing Script",
+	LoadingSubtitle = "by Mark",
+	ConfigurationSaving = { Enabled = false }
+})
+
+-- // Main Tab
+local Tab = Window:CreateTab("Main", 4483362458)
+
+-- ===== States =====
+local autoKillEnabled = false
+local autoPunchEnabled = false
+local autoHopEnabled = false
+local combinedEnabled = false
+local unlimitedPunch = false
+local autoRockPunch = false
+local punchSpeed = 0.2
+local cachedKillScript = nil
+local visitedServers = {}
+
+-- Timer for Auto Hop
+local hopInterval = 30
+local lastHopStatus = ""
+
+-- ===== Utility =====
+local function safeHttpGet(url)
+	local ok, res = pcall(function() return game:HttpGet(url) end)
+	if ok and res and res ~= "" then
+		return res
+	end
+	return nil
+end
+
+-- ===== Kill Counter Update =====
+local function updateKillCount()
+	Window:Set({
+		Name = "Magic Killer | Kills: "..tostring(killCount),
+		LoadingTitle = "Magic Killing Script",
+		LoadingSubtitle = "by Mark"
+	})
+end
+
+-- ===== Auto Kill =====
+local function runAutoKill()
+	if not cachedKillScript then
+		local response = safeHttpGet("https://raw.githubusercontent.com/seth-pogi/-kill-alllllll/refs/heads/main/Code")
+		if response then
+			cachedKillScript = response
+		else
+			return
+		end
+	end
+
+	local success, fn = pcall(loadstring, cachedKillScript)
+	if success and type(fn) == "function" then
+		local ok = pcall(fn)
+		if ok then
+			killCount += 1
+			updateKillCount()
+		end
+	end
+end
+
+-- ===== Auto Punch =====
+local function runAutoPunch()
+	local char = LocalPlayer.Character
+	if not char then return end
+
+	local punchTools = {}
+
+	-- Collect punch tools
+	for _, tool in ipairs(LocalPlayer.Backpack:GetChildren()) do
+		if tool:IsA("Tool") and tool.Name:lower():find("punch") then
+			table.insert(punchTools, tool)
+		end
+	end
+	for _, tool in ipairs(char:GetChildren()) do
+		if tool:IsA("Tool") and tool.Name:lower():find("punch") then
+			table.insert(punchTools, tool)
+		end
+	end
+
+	if #punchTools == 0 then return end
+
+	for _, tool in ipairs(punchTools) do
+		-- Equip tool
+		if tool.Parent ~= char then
+			tool.Parent = char
+			task.wait(0.05)
+		end
+
+		-- Adjust punch speed if supported
+		local attackTime = tool:FindFirstChild("attackTime")
+		if attackTime and typeof(attackTime.Value) == "number" then
+			attackTime.Value = unlimitedPunch and 0 or punchSpeed
+		end
+
+		-- Punch!
+		tool:Activate()
+	end
+end
+
+-- ===== Auto Punch Muscle King Rock =====
+local function runRockPunch()
+	if not autoRockPunch then return end
+	local remote = ReplicatedStorage:FindFirstChild("TrainStat")
+	if remote and remote:IsA("RemoteEvent") then
+		-- Fire remote like you’re punching the Muscle King Rock
+		remote:FireServer("Strength")
+	end
+end
+
+-- ===== Auto Hop =====
+local function runAutoHop()
+	local minPlayers, maxPlayers = 17, 20
+	local cursor, found = nil, false
+
+	repeat
+		local success, serversData = pcall(function()
+			local url = "https://games.roblox.com/v1/games/"..PlaceID.."/servers/Public?sortOrder=Asc&limit=100"
+			if cursor then url = url.."&cursor="..cursor end
+			local body = game:HttpGet(url)
+			return HttpService:JSONDecode(body)
+		end)
+
+		if success and serversData and serversData.data then
+			for _, server in ipairs(serversData.data) do
+				if server.id ~= game.JobId
+					and server.playing >= minPlayers
+					and server.playing <= maxPlayers
+					and not visitedServers[server.id] then
+
+					visitedServers[server.id] = true
+					TeleportService:TeleportToPlaceInstance(PlaceID, server.id, LocalPlayer)
+					found = true
+					break
+				end
+			end
+			cursor = serversData.nextPageCursor
+		else
+			task.wait(2)
+		end
+	until found or not cursor
+end
+
+-- ===== Loops =====
+-- Auto Kill loop
+task.spawn(function()
+	while task.wait(1) do
+		if autoKillEnabled or combinedEnabled then
+			pcall(runAutoKill)
+		end
+	end
+end)
+
+-- Auto Punch loop
+task.spawn(function()
+	while task.wait(0.05) do
+		if autoPunchEnabled or combinedEnabled or unlimitedPunch then
+			if not unlimitedPunch and punchSpeed > 0 then
+				task.wait(punchSpeed)
+			end
+			pcall(runAutoPunch)
+		end
+	end
+end)
+
+-- Auto Rock Punch loop
+task.spawn(function()
+	while task.wait(0.05) do
+		if autoRockPunch then
+			pcall(runRockPunch)
+		end
+	end
+end)
+
+-- Auto Hop loop
+task.spawn(function()
+	while true do
+		if autoHopEnabled or combinedEnabled then
+			for i = hopInterval, 1, -1 do
+				if autoHopEnabled or combinedEnabled then
+					local status = "Next Hop in: "..i.."s (17–20 Players)"
+					if status ~= lastHopStatus then
+						lastHopStatus = status
+						if HopStatus then HopStatus:Set(status) end
+					end
+				else
+					if HopStatus then HopStatus:Set("Auto Hop Disabled") end
+					break
+				end
+				task.wait(1)
+			end
+			if autoHopEnabled or combinedEnabled then
+				pcall(runAutoHop)
+			end
+		else
+			if HopStatus then HopStatus:Set("Auto Hop Disabled") end
+			task.wait(1)
+		end
+	end
+end)
+
+-- ===== UI =====
+Tab:CreateToggle({
+	Name = "Auto Kill",
+	CurrentValue = false,
+	Callback = function(v) autoKillEnabled = v end,
+})
+
+Tab:CreateToggle({
+	Name = "Auto Punch",
+	CurrentValue = false,
+	Callback = function(v) autoPunchEnabled = v end,
+})
+
+Tab:CreateToggle({
+	Name = "Auto Punch Muscle King Rock 💪",
+	CurrentValue = false,
+	Callback = function(v) autoRockPunch = v end,
+})
+
+Tab:CreateToggle({
+	Name = "Auto Hop (Every 30s, 17–20 Players)",
+	CurrentValue = false,
+	Callback = function(v) autoHopEnabled = v end,
+})
+
+Tab:CreateToggle({
+	Name = "⚡ Combined Mode (Kill + Punch + Hop)",
+	CurrentValue = false,
+	Callback = function(v) combinedEnabled = v end,
+})
+
+Tab:CreateToggle({
+	Name = "Unlimited Punch Speed (0s Cooldown)",
+	CurrentValue = false,
+	Callback = function(v) unlimitedPunch = v end,
+})
+
+Tab:CreateSlider({
+	Name = "Punch Speed",
+	Range = {0.00, 1},
+	Increment = 0.01,
+	Suffix = "sec",
+	CurrentValue = punchSpeed,
+	Callback = function(v) punchSpeed = v end,
+})
+
+-- 🟢 Status Label for Auto Hop
+HopStatus = Tab:CreateLabel("Auto Hop Disabled")
+
+Tab:CreateButton({
+	Name = "Stop All",
+	Callback = function()
+		autoKillEnabled = false
+		autoPunchEnabled = false
+		autoHopEnabled = false
+		combinedEnabled = false
+		unlimitedPunch = false
+		autoRockPunch = false
+		if HopStatus then HopStatus:Set("Auto Hop Disabled") end
+		Rayfield:Notify({
+			Title = "Stopped",
+			Content = "✅ All features disabled.",
+			Duration = 3
+		})
+	end,
+})
+
+-- ===== Startup Notify =====
+Rayfield:Notify({
+	Title = "Magic Killer Loaded",
+	Content = "🎉 Script Loaded (Kill Counter + Unlimited Punch + Rock Punch Ready)!",
+	Duration = 5
+})
